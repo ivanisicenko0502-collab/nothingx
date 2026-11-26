@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Ear Widget</string>
+    <string name="widget_name">Nothing Ear</string>
+    <string name="widget_desc">Заряд наушников и кейса, режим шумоподавления</string>
+    <string name="widget_mini_name">Nothing Ear Mini</string>
+    <string name="widget_mini_desc">Минималистичный 1×2: заряд L / R и кейса</string>
+</resources>
