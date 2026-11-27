@@ -7,7 +7,12 @@ import java.util.concurrent.TimeUnit
 class RefreshWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         try {
-            EarRepository.refresh(applicationContext)
+            val d = EarRepository.targetDevice(applicationContext)
+            if (!EarLiveService.running && d != null && EarRepository.isConnected(d)) {
+                EarLiveService.start(applicationContext)
+            } else {
+                EarRepository.refresh(applicationContext)
+            }
         } catch (e: Exception) {
             EarState.update(applicationContext) { it.copy(refreshing = false) }
         }

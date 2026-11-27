@@ -18,15 +18,17 @@ class BluetoothEventReceiver : BroadcastReceiver() {
 
         when (intent.action) {
             BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                EarState.update(ctx) { it.copy(connected = true, refreshing = true) }
+                EarState.update(ctx) { it.copy(connected = true) }
                 EarWidgetProvider.updateAll(ctx)
-                RefreshWorker.runNow(ctx, delaySec = 4) // buds need a moment after connecting
+                EarLiveService.start(ctx) // real-time mode while connected
             }
             BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                 EarState.update(ctx) { it.copy(connected = false, refreshing = false) }
+                EarLiveService.stop(ctx)
                 EarWidgetProvider.updateAll(ctx)
             }
-            "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED" -> RefreshWorker.runNow(ctx)
+            "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED" ->
+                if (EarLiveService.running) Unit else EarWidgetProvider.ensureLive(ctx)
         }
     }
 }

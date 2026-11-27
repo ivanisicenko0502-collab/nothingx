@@ -45,6 +45,7 @@ object EarRepository {
 
     /** Blocking. Call from a worker thread. */
     fun refresh(ctx: Context): EarState {
+        if (EarLiveService.running) return EarState.load(ctx)
         val device = targetDevice(ctx)
         if (device == null || adapter(ctx)?.isEnabled != true) {
             return EarState.update(ctx) { it.copy(connected = false, refreshing = false) }
@@ -83,7 +84,7 @@ object EarRepository {
         }
     }
 
-    private fun openSocket(device: BluetoothDevice): BluetoothSocket {
+    fun openSocket(device: BluetoothDevice): BluetoothSocket {
         try {
             val s = device.createRfcommSocketToServiceRecord(NothingProtocol.SPP_UUID)
             s.connect(); return s
@@ -128,6 +129,33 @@ object EarRepository {
             return battery to anc
         } finally {
             try { socket.close() } catch (_: Exception) {}
+        }
+    }
+
+    /** Applies a battery/ANC update coming from the buds. */
+    fun applyNothing(ctx: Context, name: String, b: NothingProtocol.Battery?, anc: Int?): EarState =
+        EarState.update(ctx) {
+            it.copy(
+                deviceName = name,
+                left = b?.left ?: it.left, right = b?.right ?: it.right, case = b?.case ?: it.case,
+                leftCharging = b?.leftCharging ?: it.leftCharging,
+                rightCharging = b?.rightCharging ?: it.rightCharging,
+                caseCharging = b?.caseCharging ?: it.caseCharging,
+                anc = anc ?: it.anc,
+                connected = true, refreshing = false, source = "nothing",
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+
+    fun applySystem(ctx: Context, device: BluetoothDevice): EarState {
+        val sys = systemBattery(device)
+        return EarState.update(ctx) {
+            it.copy(
+                deviceName = safeName(device), left = sys, right = sys, case = -1,
+                leftCharging = false, rightCharging = false, caseCharging = false,
+                connected = true, refreshing = false, source = "system",
+                updatedAt = System.currentTimeMillis(),
+            )
         }
     }
 }

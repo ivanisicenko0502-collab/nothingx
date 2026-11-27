@@ -16,7 +16,7 @@ class EarMiniWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
         ids.forEach { draw(ctx, mgr, it) }
         RefreshWorker.schedulePeriodic(ctx)
-        RefreshWorker.runNow(ctx)
+        EarWidgetProvider.ensureLive(ctx)
     }
 
     override fun onAppWidgetOptionsChanged(ctx: Context, mgr: AppWidgetManager, id: Int, o: Bundle) {
@@ -28,9 +28,8 @@ class EarMiniWidgetProvider : AppWidgetProvider() {
     override fun onReceive(ctx: Context, intent: Intent) {
         super.onReceive(ctx, intent)
         if (intent.action == ACTION_REFRESH) {
-            EarState.update(ctx) { it.copy(refreshing = true) }
+            EarWidgetProvider.ensureLive(ctx)
             EarWidgetProvider.updateAll(ctx)
-            RefreshWorker.runNow(ctx)
         }
     }
 

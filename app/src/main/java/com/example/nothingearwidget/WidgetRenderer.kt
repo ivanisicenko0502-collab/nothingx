@@ -3,6 +3,8 @@ package com.example.nothingearwidget
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.*
+import android.text.TextPaint
+import android.text.TextUtils
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -25,9 +27,30 @@ object WidgetRenderer {
         val bgTop = if (dark) 0xA6303030.toInt() else 0xBFFFFFFF.toInt()
         val bgBottom = if (dark) 0xB3121212.toInt() else 0xB3E9E9EB.toInt()
         val edge = if (dark) 0x33FFFFFF else 0x99FFFFFF.toInt()
+        val bgSolid = if (dark) 0xFF161616.toInt() else 0xFFF2F2F2.toInt()
+    }
+
+    // ---- geometry shared with res/layout/widget_ear_big.xml (touch zones) ----
+    const val TOP_FRAC = 0.64f      // header + tiles
+    const val ROW_FRAC = 0.30f      // player row
+    const val COL_PAD = 0.04f
+    const val COL_TRACK = 0.66f
+    const val COL_PREV = 0.08f
+    const val COL_PLAY = 0.10f
+    const val COL_NEXT = 0.08f
+
+    private var imgL: Bitmap? = null
+    private var imgR: Bitmap? = null
+    private var imgC: Bitmap? = null
+
+    private fun images(ctx: Context) {
+        if (imgL == null) imgL = BitmapFactory.decodeResource(ctx.resources, R.drawable.ear_left)
+        if (imgR == null) imgR = BitmapFactory.decodeResource(ctx.resources, R.drawable.ear_right)
+        if (imgC == null) imgC = BitmapFactory.decodeResource(ctx.resources, R.drawable.ear_case)
     }
 
     fun render(ctx: Context, s: EarState, wDp: Int, hDp: Int): Bitmap {
+        images(ctx)
         val density = ctx.resources.displayMetrics.density
         val scale = min(density, 1100f / wDp.coerceAtLeast(1))
         val w = (wDp * scale).toInt().coerceAtLeast(10)
@@ -35,144 +58,194 @@ object WidgetRenderer {
         val dark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        draw(Canvas(bmp), s, w.toFloat(), h.toFloat(), scale, Pal(dark))
+        draw(Canvas(bmp), s, MediaHub.track, w.toFloat(), h.toFloat(), scale, Pal(dark))
         return bmp
     }
 
-    private fun draw(c: Canvas, s: EarState, w: Float, h: Float, dp: Float, p: Pal) {
+    private fun draw(c: Canvas, s: EarState, t: MediaHub.Track?, w: Float, h: Float, dp: Float, p: Pal) {
         val aa = Paint.ANTI_ALIAS_FLAG
         // ---- glass card ----
         val radius = 26 * dp
         val card = RectF(0.5f * dp, 0.5f * dp, w - 0.5f * dp, h - 0.5f * dp)
-        val bg = Paint(aa).apply { shader = LinearGradient(0f, 0f, 0f, h, p.bgTop, p.bgBottom, Shader.TileMode.CLAMP) }
-        c.drawRoundRect(card, radius, radius, bg)
-        // subtle sheen in the top-left, like iOS glass
-        val sheen = Paint(aa).apply {
+        c.drawRoundRect(card, radius, radius, Paint(aa).apply {
+            shader = LinearGradient(0f, 0f, 0f, h, p.bgTop, p.bgBottom, Shader.TileMode.CLAMP)
+        })
+        c.drawRoundRect(card, radius, radius, Paint(aa).apply {
             shader = RadialGradient(w * 0.15f, 0f, w * 0.7f, 0x1AFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
-        }
-        c.drawRoundRect(card, radius, radius, sheen)
+        })
         c.drawRoundRect(card, radius, radius, Paint(aa).apply {
             style = Paint.Style.STROKE; strokeWidth = 1 * dp; color = p.edge
         })
 
         val on = Paint(aa).apply { color = p.fg }
         val off = Paint(aa).apply { color = p.unlit }
-        val dimText = Paint(aa).apply {
+        val lbl = Paint(aa).apply {
             color = p.dim; textSize = 9.5f * dp; letterSpacing = 0.14f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
         val pad = 14 * dp
 
         // ---- header ----
-        val hCell = 1.55f * dp
-        val title = DotFont.sanitize(s.deviceName).ifBlank { "NOTHING EAR" }
-        var titleCell = hCell
-        val maxTitleW = w * 0.55f
-        if (DotFont.width(title, titleCell) > maxTitleW) titleCell = maxTitleW / DotFont.width(title, 1f)
-        DotFont.draw(c, title, pad + 2 * dp, pad, titleCell, on)
+        val hCell = 1.4f * dp
+        var title = DotFont.sanitize(s.deviceName).ifBlank { "NOTHING EAR" }
+        if (DotFont.width(title, hCell) > w * 0.5f) title = "NOTHING EAR"
+        DotFont.draw(c, title, pad + 2 * dp, pad, hCell, on)
         val headerH = 7 * hCell
-
         val status = when {
-            s.refreshing -> "SYNC…"
             !s.connected -> "OFFLINE"
+            EarLiveService.running -> AncMode.label(s.anc).ifEmpty { "LIVE" }
             else -> AncMode.label(s.anc)
         }
         val dotR = 3.2f * dp
         val dotCx = w - pad - dotR
         val dotCy = pad + headerH / 2
         c.drawCircle(dotCx, dotCy, dotR, Paint(aa).apply { color = if (s.connected) RED else p.faint })
-        val stW = dimText.measureText(status)
-        c.drawText(status, dotCx - dotR - 6 * dp - stW, dotCy + dimText.textSize * 0.36f, dimText)
-
-        // ---- footer ----
-        val footer = when {
-            s.refreshing -> "UPDATING"
-            !s.connected -> "TAP TO SYNC"
-            s.updatedAt > 0 -> "UPDATED " + SimpleDateFormat("HH:mm", Locale.US).format(Date(s.updatedAt))
-            else -> "TAP TO SYNC"
-        }
-        val footPaint = Paint(dimText).apply { textSize = 8.5f * dp }
-        val footY = h - pad + 2 * dp
-        c.drawText(footer, pad + 2 * dp, footY, footPaint)
-        if (s.source == "system" && s.connected) {
-            val t = "BASIC MODE"
-            c.drawText(t, w - pad - footPaint.measureText(t), footY, footPaint)
-        }
+        c.drawText(status, dotCx - dotR - 6 * dp - lbl.measureText(status), dotCy + lbl.textSize * 0.36f, lbl)
 
         // ---- tiles ----
-        val top = pad + headerH + 10 * dp
-        val bottom = footY - footPaint.textSize - 6 * dp
+        val top = pad + headerH + 9 * dp
+        val bottom = h * TOP_FRAC - 2 * dp
         val gap = 8 * dp
+        val tw = (w - 2 * pad - 2 * gap) / 3
+        val conn = s.connected
         val tiles = listOf(
-            Triple("LEFT", if (s.connected) s.left else -1, s.leftCharging),
-            Triple("RIGHT", if (s.connected) s.right else -1, s.rightCharging),
-            Triple("CASE", if (s.connected) s.case else -1, s.caseCharging),
+            arrayOf<Any?>("LEFT", if (conn) s.left else -1, s.leftCharging, imgL, 0.40f),
+            arrayOf<Any?>("RIGHT", if (conn) s.right else -1, s.rightCharging, imgR, 0.40f),
+            arrayOf<Any?>("CASE", if (conn) s.case else -1, s.caseCharging, imgC, 0.50f),
         )
-        val wide = (w - 2 * pad) / (bottom - top) > 2.2f
-        if (wide) {
-            val tw = (w - 2 * pad - 2 * gap) / 3
-            tiles.forEachIndexed { i, t ->
-                val l = pad + i * (tw + gap)
-                tileColumn(c, RectF(l, top, l + tw, bottom), t.first, t.second, t.third, dp, p, on, off, dimText)
-            }
-        } else {
-            val th = (bottom - top - 2 * gap) / 3
-            tiles.forEachIndexed { i, t ->
-                val tt = top + i * (th + gap)
-                tileRow(c, RectF(pad, tt, w - pad, tt + th), t.first, t.second, t.third, dp, p, on, off, dimText)
-            }
+        tiles.forEachIndexed { i, a ->
+            val l = pad + i * (tw + gap)
+            photoTile(
+                c, RectF(l, top, l + tw, bottom), a[0] as String, a[1] as Int, a[2] as Boolean,
+                a[3] as Bitmap?, a[4] as Float, conn, dp, p, on, off, lbl,
+            )
         }
+
+        // ---- player ----
+        player(c, t, w, h, dp, p, lbl)
+    }
+
+    private fun photoTile(
+        c: Canvas, r: RectF, label: String, v: Int, charging: Boolean, img: Bitmap?, imgFrac: Float,
+        conn: Boolean, dp: Float, p: Pal, on: Paint, off: Paint, lbl: Paint,
+    ) {
+        tileBg(c, r, dp, p)
+        val ip = 10 * dp
+        // photo on the right side of the tile
+        if (img != null) {
+            val boxW = r.width() * imgFrac
+            val boxH = r.height() - 8 * dp
+            val sc = min(boxW / img.width, boxH / img.height)
+            val iw = img.width * sc
+            val ih = img.height * sc
+            val dst = RectF(r.right - 6 * dp - iw, r.centerY() - ih / 2, r.right - 6 * dp, r.centerY() + ih / 2)
+            val ip2 = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = if (conn) 255 else 90 }
+            c.save()
+            val rad = min(16 * dp, r.height() / 2)
+            c.clipPath(Path().apply { addRoundRect(r, rad, rad, Path.Direction.CW) })
+            c.drawBitmap(img, null, dst, ip2)
+            c.restore()
+        }
+        c.drawText(label, r.left + ip, r.top + ip + lbl.textSize * 0.8f, lbl)
+        if (charging && v >= 0) bolt(c, r.left + ip + lbl.measureText(label) + 4 * dp, r.top + ip - 1 * dp, 6 * dp, 10 * dp)
+
+        val leftW = r.width() * (1 - imgFrac) - ip
+        val barH = 4.5f * dp
+        val numTop = r.top + ip + lbl.textSize + 5 * dp
+        val numBottom = r.bottom - ip - barH - 5 * dp
+        val text = if (v < 0) "--" else v.toString()
+        val cell = min((numBottom - numTop) / 7f, leftW / DotFont.width("100", 1f)).coerceAtLeast(1f)
+        val numY = numTop + ((numBottom - numTop) - 7 * cell) / 2
+        DotFont.draw(c, text, r.left + ip, numY, cell, if (v in 0..20) Paint(on).apply { color = RED } else on, off)
+        dotBar(c, r.left + ip, r.bottom - ip - barH / 2, leftW, barH, v, dp, p)
+    }
+
+    private fun player(c: Canvas, t: MediaHub.Track?, w: Float, h: Float, dp: Float, p: Pal, lbl: Paint) {
+        val aa = Paint.ANTI_ALIAS_FLAG
+        val y0 = h * TOP_FRAC
+        val rowH = h * ROW_FRAC
+        val cy = y0 + rowH / 2
+        val x0 = w * COL_PAD
+        val trackEnd = w * (COL_PAD + COL_TRACK)
+
+        // cover
+        val art = rowH * 0.78f
+        val artR = RectF(x0 + 2 * dp, cy - art / 2, x0 + 2 * dp + art, cy + art / 2)
+        val rad = 10 * dp
+        if (t?.art != null) {
+            c.save()
+            c.clipPath(Path().apply { addRoundRect(artR, rad, rad, Path.Direction.CW) })
+            c.drawBitmap(t.art, null, artR, Paint(aa or Paint.FILTER_BITMAP_FLAG))
+            c.restore()
+        } else {
+            c.drawRoundRect(artR, rad, rad, Paint(aa).apply { color = p.tile })
+            c.drawCircle(artR.centerX(), artR.centerY(), art * 0.09f, Paint(aa).apply { color = RED })
+        }
+
+        // title / artist / progress
+        val tx = artR.right + 10 * dp
+        val maxW = (trackEnd - tx).coerceAtLeast(10f)
+        val titleP = TextPaint(aa).apply {
+            color = p.fg; textSize = 12.5f * dp
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+        val artistP = TextPaint(aa).apply { color = p.dim; textSize = 10.5f * dp }
+        val playing = t != null && t.title.isNotEmpty()
+        val titleS = if (playing) t!!.title else "NOTHING PLAYING"
+        val tP = if (playing) titleP else TextPaint(lbl)
+        val ty = cy - 4 * dp
+        c.drawText(TextUtils.ellipsize(titleS, tP, maxW, TextUtils.TruncateAt.END).toString(), tx, ty, tP)
+        if (playing && t!!.artist.isNotEmpty()) {
+            c.drawText(TextUtils.ellipsize(t.artist, artistP, maxW, TextUtils.TruncateAt.END).toString(), tx, ty + 13 * dp, artistP)
+        }
+        if (playing && t!!.duration > 0) {
+            val py = ty + 21 * dp
+            val bar = Paint(aa).apply { strokeWidth = 3 * dp; strokeCap = Paint.Cap.ROUND }
+            bar.color = p.faint
+            c.drawLine(tx, py, trackEnd - 6 * dp, py, bar)
+            val frac = (t.positionNow().toFloat() / t.duration).coerceIn(0f, 1f)
+            bar.color = p.fg
+            c.drawLine(tx, py, tx + (trackEnd - 6 * dp - tx) * frac, py, bar)
+        }
+
+        // buttons
+        val prevCx = w * (COL_PAD + COL_TRACK + COL_PREV / 2)
+        val playCx = w * (COL_PAD + COL_TRACK + COL_PREV + COL_PLAY / 2)
+        val nextCx = w * (COL_PAD + COL_TRACK + COL_PREV + COL_PLAY + COL_NEXT / 2)
+        val icon = Paint(aa).apply { color = p.fg }
+        val sz = min(10 * dp, rowH * 0.22f)
+        skip(c, prevCx, cy, sz, false, icon)
+        skip(c, nextCx, cy, sz, true, icon)
+        val pr = min(w * COL_PLAY, rowH) * 0.42f
+        c.drawCircle(playCx, cy, pr, Paint(aa).apply { color = p.fg })
+        val inner = Paint(aa).apply { color = p.bgSolid }
+        if (t?.playing == true) {
+            val bw = pr * 0.20f; val bh = pr * 0.80f
+            c.drawRoundRect(RectF(playCx - bw * 1.6f, cy - bh / 2, playCx - bw * 0.6f, cy + bh / 2), 2 * dp, 2 * dp, inner)
+            c.drawRoundRect(RectF(playCx + bw * 0.6f, cy - bh / 2, playCx + bw * 1.6f, cy + bh / 2), 2 * dp, 2 * dp, inner)
+        } else {
+            val a = pr * 0.45f
+            c.drawPath(Path().apply {
+                moveTo(playCx - a * 0.7f, cy - a); lineTo(playCx + a, cy); lineTo(playCx - a * 0.7f, cy + a); close()
+            }, inner)
+        }
+    }
+
+    private fun skip(c: Canvas, cx: Float, cy: Float, sz: Float, forward: Boolean, paint: Paint) {
+        val d = if (forward) 1f else -1f
+        c.drawPath(Path().apply {
+            moveTo(cx - d * sz * 0.6f, cy - sz * 0.6f)
+            lineTo(cx + d * sz * 0.35f, cy)
+            lineTo(cx - d * sz * 0.6f, cy + sz * 0.6f)
+            close()
+        }, paint)
+        val bx = cx + d * sz * 0.45f
+        c.drawRect(minOf(bx, bx + d * sz * 0.18f), cy - sz * 0.6f, maxOf(bx, bx + d * sz * 0.18f), cy + sz * 0.6f, paint)
     }
 
     private fun tileBg(c: Canvas, r: RectF, dp: Float, p: Pal) {
         val rad = min(16 * dp, r.height() / 2)
         c.drawRoundRect(r, rad, rad, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.tile })
-    }
-
-    /** Vertical tile: label, big dot number, dot bar. */
-    private fun tileColumn(
-        c: Canvas, r: RectF, label: String, v: Int, charging: Boolean,
-        dp: Float, p: Pal, on: Paint, off: Paint, lbl: Paint,
-    ) {
-        tileBg(c, r, dp, p)
-        val ip = 10 * dp
-        c.drawText(label, r.left + ip, r.top + ip + lbl.textSize * 0.8f, lbl)
-        if (charging) bolt(c, r.right - ip - 7 * dp, r.top + ip - 1 * dp, 7 * dp, 11 * dp)
-
-        val barH = 5 * dp
-        val numTop = r.top + ip + lbl.textSize + 6 * dp
-        val numBottom = r.bottom - ip - barH - 6 * dp
-        val text = if (v < 0) "--" else v.toString()
-        val avail = r.width() - 2 * ip
-        val cell = min((numBottom - numTop) / 7f, avail / DotFont.width("100", 1f)).coerceAtLeast(1f)
-        val numY = numTop + ((numBottom - numTop) - 7 * cell) / 2
-        val numPaint = if (v in 0..20) Paint(on).apply { color = RED } else on
-        val nw = DotFont.draw(c, text, r.left + ip, numY, cell, numPaint, off)
-        if (v >= 0) {
-            val pct = Paint(lbl).apply { textSize = 9 * dp }
-            c.drawText("%", r.left + ip + nw + 3 * dp, numY + 7 * cell, pct)
-        }
-        dotBar(c, r.left + ip, r.bottom - ip - barH / 2, avail, barH, v, dp, p)
-    }
-
-    /** Horizontal tile for tall/narrow widgets. */
-    private fun tileRow(
-        c: Canvas, r: RectF, label: String, v: Int, charging: Boolean,
-        dp: Float, p: Pal, on: Paint, off: Paint, lbl: Paint,
-    ) {
-        tileBg(c, r, dp, p)
-        val ip = 12 * dp
-        val text = if (v < 0) "--" else v.toString()
-        val cell = min(r.height() * 0.5f / 7f, r.width() * 0.4f / DotFont.width("100", 1f))
-        val nw = DotFont.width(text, cell)
-        val numY = r.centerY() - 3.5f * cell
-        val numPaint = if (v in 0..20) Paint(on).apply { color = RED } else on
-        DotFont.draw(c, text, r.right - ip - nw, numY, cell, numPaint, off)
-
-        val leftW = r.width() - 2 * ip - DotFont.width("100", cell) - 10 * dp
-        c.drawText(label, r.left + ip, r.centerY() - 2 * dp, lbl)
-        if (charging) bolt(c, r.left + ip + lbl.measureText(label) + 5 * dp, r.centerY() - 2 * dp - 9 * dp, 6 * dp, 9 * dp)
-        dotBar(c, r.left + ip, r.centerY() + 7 * dp, leftW, 4 * dp, v, dp, p)
     }
 
     private fun dotBar(c: Canvas, x: Float, cy: Float, width: Float, size: Float, v: Int, dp: Float, p: Pal) {

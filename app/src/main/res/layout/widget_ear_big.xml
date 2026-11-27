@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bitmap is drawn by WidgetRenderer; transparent zones on top catch taps.
+     Weights must match WidgetRenderer TOP_FRAC / ROW_FRAC / COL_* -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/widget_name"
+        android:scaleType="fitXY" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:id="@+id/hit_top"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="64" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="30"
+            android:orientation="horizontal">
+
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="4" />
+            <FrameLayout android:id="@+id/hit_track" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="66" />
+            <FrameLayout android:id="@+id/hit_prev" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="8" />
+            <FrameLayout android:id="@+id/hit_play" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="10" />
+            <FrameLayout android:id="@+id/hit_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="8" />
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="4" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="6" />
+    </LinearLayout>
+</FrameLayout>

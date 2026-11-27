@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -50,8 +51,12 @@ class MainActivity : Activity() {
         status = text("", 13f, Color.GRAY, Typeface.MONOSPACE)
         root.addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = (12 * dp).toInt() })
 
-        root.addView(button("ОБНОВИТЬ", fg) { refresh() })
         root.addView(button("ДОБАВИТЬ ВИДЖЕТ НА ЭКРАН", fg) { pinWidget() })
+        root.addView(button("ПЛЕЕР: ДОСТУП К УВЕДОМЛЕНИЯМ", fg) {
+            startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        })
+        root.addView(button("РАЗРЕШИТЬ РАБОТУ В ФОНЕ", fg) { askBatteryExemption() })
+        root.addView(button("ОБНОВИТЬ СЕЙЧАС", fg) { refresh() })
 
         root.addView(text("НАУШНИКИ", 12f, Color.GRAY, Typeface.MONOSPACE).apply { setPadding(0, (22 * dp).toInt(), 0, (6 * dp).toInt()) })
         devices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -81,22 +86,55 @@ class MainActivity : Activity() {
     }
 
     private fun ensurePermission() {
+        val need = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= 31 &&
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1)
-        } else onReady()
+        ) need += Manifest.permission.BLUETOOTH_CONNECT
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) need += Manifest.permission.POST_NOTIFICATIONS
+        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 1) else onReady()
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, perms, results)
-        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) onReady()
+        val btOk = Build.VERSION.SDK_INT < 31 ||
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        if (btOk) onReady()
         else status.text = "Нужно разрешение «Устройства поблизости», иначе заряд не прочитать."
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::preview.isInitialized) renderPreview()
+    }
+
+    private fun askBatteryExemption() {
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        if (pm.isIgnoringBatteryOptimizations(packageName)) {
+            Toast.makeText(this, "Уже разрешено", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(
+                Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(android.net.Uri.parse("package:$packageName"))
+            )
+        } catch (e: Exception) {
+            startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
     }
 
     private fun onReady() {
         fillDevices()
         refresh()
+    }
+
+    private fun liveStatus(s: EarState): String = when {
+        !s.connected -> "Наушники не подключены. Подключи их — виджет оживёт сам."
+        EarLiveService.running && s.source == "nothing" -> "● LIVE · обновляется в реальном времени."
+        EarLiveService.running -> "● LIVE · канал занят (закрой Nothing X), пока показан общий заряд."
+        else -> "Подключено."
     }
 
     private fun fillDevices() {
@@ -117,7 +155,9 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     Settings.setDeviceAddress(this@MainActivity, d.address)
                     EarState.update(this@MainActivity) { EarState(deviceName = name) }
-                    fillDevices(); refresh()
+                    EarLiveService.stop(this@MainActivity)
+                    fillDevices()
+                    preview.postDelayed({ refresh() }, 600)
                 }
             }
             devices.addView(row)
@@ -126,26 +166,23 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         status.text = "Синхронизация…"
-        EarState.update(this) { it.copy(refreshing = true) }
-        renderPreview()
-        Thread {
-            val s = try { EarRepository.refresh(this) } catch (e: Exception) {
-                EarState.update(this) { it.copy(refreshing = false) }
-            }
-            runOnUiThread {
-                status.text = when {
-                    !s.connected -> "Наушники не подключены."
-                    s.source == "nothing" -> "Подключено · полные данные (L / R / кейс / ANC)."
-                    else -> "Подключено · базовый режим: канал занят (закройте Nothing X) — показан общий заряд от Android."
-                }
-                renderPreview()
-                EarWidgetProvider.updateAll(this)
-            }
-        }.start()
+        val d = EarRepository.targetDevice(this)
+        if (d != null && EarRepository.isConnected(d)) EarLiveService.start(this)
+        // give the live service a few seconds to fetch, then show the result
+        preview.postDelayed({
+            renderPreview()
+            EarWidgetProvider.updateAll(this)
+            status.text = liveStatus(EarState.load(this))
+        }, 3500)
+        if (d == null || !EarRepository.isConnected(d)) {
+            EarState.update(this) { it.copy(connected = false, refreshing = false) }
+            renderPreview()
+            status.text = liveStatus(EarState.load(this))
+        }
     }
 
     private fun renderPreview() {
-        preview.setImageBitmap(WidgetRenderer.render(this, EarState.load(this), 320, 150))
+        preview.setImageBitmap(WidgetRenderer.render(this, EarState.load(this), 330, 175))
     }
 
     private fun pinWidget() {
